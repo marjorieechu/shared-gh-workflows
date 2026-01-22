@@ -1,0 +1,40 @@
+name: Gitleaks Secret Scan
+
+on:
+  workflow_call:
+    inputs:
+      scan_path:
+        description: 'Path to scan for secrets'
+        required: false
+        type: string
+        default: '.'
+      fail_on_leak:
+        description: 'Fail workflow if secrets found'
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  gitleaks:
+    name: Secret Detection
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --path=${{ inputs.scan_path }}
+
+      - name: Upload Gitleaks Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: results.sarif
+          retention-days: 30

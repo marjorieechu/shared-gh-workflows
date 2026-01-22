@@ -1,0 +1,45 @@
+name: Checkov IaC Scan
+
+on:
+  workflow_call:
+    inputs:
+      directory:
+        description: 'Directory to scan'
+        required: false
+        type: string
+        default: '.'
+      framework:
+        description: 'Framework to scan (terraform, kubernetes, dockerfile, etc.)'
+        required: false
+        type: string
+        default: 'all'
+      soft_fail:
+        description: 'Do not fail on security issues'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  checkov:
+    name: IaC Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ${{ inputs.directory }}
+          framework: ${{ inputs.framework }}
+          soft_fail: ${{ inputs.soft_fail }}
+          output_format: cli,sarif
+          output_file_path: console,checkov-results.sarif
+
+      - name: Upload Checkov Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkov-report
+          path: checkov-results.sarif
+          retention-days: 30
