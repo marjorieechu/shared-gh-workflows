@@ -1,0 +1,117 @@
+name: Docker Build and Push
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: Full image name, including registry and repository
+        required: true
+        type: string
+      registry:
+        description: Optional registry to log in to, for example docker.io
+        required: false
+        type: string
+        default: ''
+      registry_username:
+        description: Optional registry username for non-GHCR pushes
+        required: false
+        type: string
+        default: ''
+      dockerfile:
+        description: Dockerfile path
+        required: false
+        type: string
+        default: Dockerfile
+      context:
+        description: Docker build context
+        required: false
+        type: string
+        default: .
+      push:
+        description: Push image after build
+        required: false
+        type: boolean
+        default: false
+      tags:
+        description: Newline separated tags
+        required: true
+        type: string
+    secrets:
+      registry_password:
+        description: Optional registry password or token for non-GHCR pushes
+        required: false
+
+jobs:
+  docker:
+    name: Build and Publish Container
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      primary_tag: ${{ steps.meta.outputs.primary_tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Validate external registry credentials
+        if: inputs.push && inputs.registry != ''
+        shell: bash
+        env:
+          REGISTRY: ${{ inputs.registry }}
+          REGISTRY_USERNAME: ${{ inputs.registry_username }}
+          REGISTRY_PASSWORD: ${{ secrets.registry_password }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REGISTRY_USERNAME" ] || [ -z "$REGISTRY_PASSWORD" ]; then
+            echo "registry_username input and registry_password secret are required when registry is set." >&2
+            exit 1
+          fi
+          echo "Using external registry: $REGISTRY"
+
+      - name: Log in to GitHub Container Registry
+        if: inputs.push && inputs.registry == ''
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to external registry
+        if: inputs.push && inputs.registry != ''
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ inputs.registry_username }}
+          password: ${{ secrets.registry_password }}
+
+      - name: Prepare tags
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIRST_TAG="$(printf '%s\n' "${{ inputs.tags }}" | sed '/^\s*$/d' | head -n 1)"
+          if [ -z "$FIRST_TAG" ]; then
+            echo "At least one tag is required." >&2
+            exit 1
+          fi
+          {
+            echo "tags<<EOF"
+            while IFS= read -r tag; do
+              [ -z "$tag" ] && continue
+              echo "${{ inputs.image_name }}:${tag}"
+            done <<< "${{ inputs.tags }}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "primary_tag=${{ inputs.image_name }}:${FIRST_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and optionally push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          push: ${{ inputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}

@@ -1,0 +1,61 @@
+name: Node CI
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        description: Node.js version
+        required: false
+        type: string
+        default: "20"
+      install_command:
+        description: Command used to install dependencies
+        required: false
+        type: string
+        default: npm ci
+      test_command:
+        description: Command used to run tests
+        required: false
+        type: string
+        default: npm test
+      build_command:
+        description: Optional build command
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  node-ci:
+    name: Unit Test and Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: npm
+
+      - name: Install dependencies
+        shell: bash
+        run: ${{ inputs.install_command }}
+
+      - name: Run tests
+        shell: bash
+        run: ${{ inputs.test_command }}
+
+      - name: Run build
+        if: inputs.build_command != ''
+        shell: bash
+        run: ${{ inputs.build_command }}
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage
+          if-no-files-found: ignore
+          retention-days: 14
