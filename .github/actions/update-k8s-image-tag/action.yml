@@ -13,14 +13,19 @@ inputs:
     required: false
     default: main
   manifest_path:
-    description: Relative path to the Kubernetes manifest file to update
+    description: Relative path to the file to update
     required: true
   image_repository:
-    description: Image repository to update, without the tag
-    required: true
+    description: Image repository to update, without the tag. Required for manifest image replacement mode.
+    required: false
+    default: ""
   image_tag:
     description: New image tag value
     required: true
+  yaml_key_path:
+    description: Optional dot-delimited YAML key path to update, for example image.tag
+    required: false
+    default: ""
   commit_user_name:
     description: Git author name
     required: false
@@ -45,12 +50,20 @@ runs:
         token: ${{ inputs.github_token }}
         path: target-repo
 
-    - name: Update manifest image reference
+    - name: Install YAML dependency
+      if: inputs.yaml_key_path != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        python3 -m pip install --user PyYAML
+
+    - name: Update manifest image reference or YAML key
       shell: bash
       env:
         FILE: target-repo/${{ inputs.manifest_path }}
         IMAGE_REPOSITORY: ${{ inputs.image_repository }}
         IMAGE_TAG: ${{ inputs.image_tag }}
+        YAML_KEY_PATH: ${{ inputs.yaml_key_path }}
       run: |
         set -euo pipefail
         if [ ! -f "$FILE" ]; then
@@ -62,17 +75,47 @@ runs:
         from pathlib import Path
         import os
         import re
+        import sys
 
         file_path = Path(os.environ["FILE"])
         image_repository = os.environ["IMAGE_REPOSITORY"]
         image_tag = os.environ["IMAGE_TAG"]
+        yaml_key_path = os.environ["YAML_KEY_PATH"]
 
         content = file_path.read_text()
-        pattern = re.compile(rf"({re.escape(image_repository)}:)([A-Za-z0-9._-]+)")
-        updated, count = pattern.subn(rf"\1{image_tag}", content, count=1)
 
-        if count == 0:
-          raise SystemExit(f"Image repository '{image_repository}' not found in {file_path}")
+        if yaml_key_path:
+          try:
+            import yaml
+          except ImportError as exc:
+            raise SystemExit(f"PyYAML is required for yaml_key_path mode: {exc}")
+
+          data = yaml.safe_load(content)
+          if data is None:
+            raise SystemExit(f"YAML file is empty: {file_path}")
+
+          current = data
+          keys = yaml_key_path.split(".")
+          for key in keys[:-1]:
+            if not isinstance(current, dict) or key not in current:
+              raise SystemExit(f"Key path '{yaml_key_path}' not found in {file_path}")
+            current = current[key]
+
+          final_key = keys[-1]
+          if not isinstance(current, dict) or final_key not in current:
+            raise SystemExit(f"Key path '{yaml_key_path}' not found in {file_path}")
+
+          current[final_key] = image_tag
+          updated = yaml.safe_dump(data, sort_keys=False)
+        else:
+          if not image_repository:
+            raise SystemExit("image_repository is required when yaml_key_path is not provided")
+
+          pattern = re.compile(rf"({re.escape(image_repository)}:)([A-Za-z0-9._-]+)")
+          updated, count = pattern.subn(rf"\1{image_tag}", content, count=1)
+
+          if count == 0:
+            raise SystemExit(f"Image repository '{image_repository}' not found in {file_path}")
 
         file_path.write_text(updated)
         PY
